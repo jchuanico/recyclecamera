@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#0b1016">
+  <title>Camera Dashboard</title>
+  <link rel="icon" href="/icon.svg">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div id="login" class="login" hidden>
+    <form class="card login-card" id="login-form">
+      <img src="/icon.svg" alt="" width="48" height="48">
+      <h1>Camera Dashboard</h1>
+      <p class="muted">Enter the dashboard password. The first one was printed in the window where you started the dashboard.</p>
+      <label>Password <input type="password" name="password" autocomplete="current-password" required autofocus></label>
+      <p class="error" id="login-error" role="alert"></p>
+      <button class="btn primary" type="submit">Sign in</button>
+    </form>
+  </div>
+
+  <div id="app" hidden>
+    <header class="top">
+      <div class="brand"><img src="/icon.svg" alt="" width="28" height="28"><span>Cameras</span><span class="summary" id="summary"></span></div>
+      <div class="actions">
+        <button class="arm" id="arm" type="button" aria-pressed="true"><span class="arm-dot"></span><span id="arm-label">Alerts on</span></button>
+        <button class="btn" id="add-btn" type="button">+ Add camera</button>
+        <button class="btn icon" id="settings-btn" type="button" title="Settings" aria-label="Settings">⚙</button>
+      </div>
+    </header>
+    <div class="banner" id="banner" hidden></div>
+    <main class="layout">
+      <section class="grid" id="grid" aria-label="Cameras"></section>
+      <aside class="events card" aria-label="Activity">
+        <div class="events-head">
+          <h2>Activity</h2>
+          <select id="ev-filter" aria-label="Filter activity"><option value="">All cameras</option></select>
+        </div>
+        <ol class="ev-list" id="ev-list"></ol>
+        <p class="muted empty-ev" id="ev-empty">Nothing yet. Motion and camera problems will show up here.</p>
+      </aside>
+    </main>
+  </div>
+
+  <dialog id="add-dlg" class="dlg">
+    <form method="dialog" class="dlg-body" id="add-form">
+      <h2>Add a camera</h2>
+      <div class="scan">
+        <button class="btn" type="button" id="scan-btn">Find cameras on my network</button>
+        <span class="muted" id="scan-status"></span>
+        <ul class="scan-list" id="scan-list"></ul>
+      </div>
+      <div class="fields">
+        <label>Name <input name="name" placeholder="Front door" maxlength="60"></label>
+        <label>IP address <input name="host" placeholder="192.168.1.50" required inputmode="decimal" autocomplete="off"></label>
+        <div class="row">
+          <label>Username <input name="user" value="admin" autocomplete="off"></label>
+          <label>Password <input name="pass" type="password" autocomplete="new-password"></label>
+        </div>
+        <p class="hint">D-Link's factory login is <b>admin</b> with a <b>blank</b> password. If you never changed it, leave the password empty (and change it on the camera afterwards).</p>
+      </div>
+      <p class="error" id="add-error" role="alert"></p>
+      <div class="dlg-actions">
+        <button class="btn" value="cancel" formnovalidate>Cancel</button>
+        <button class="btn primary" id="add-submit" value="ok">Connect</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="edit-dlg" class="dlg">
+    <form method="dialog" class="dlg-body" id="edit-form">
+      <h2>Camera settings</h2>
+      <label>Name <input name="name" maxlength="60" required></label>
+      <div class="row">
+        <label>IP address <input name="host" required></label>
+        <label class="narrow">Port <input name="port" type="number" min="1" max="65535"></label>
+      </div>
+      <div class="row">
+        <label>Username <input name="user" autocomplete="off"></label>
+        <label>Password <input name="pass" type="password" placeholder="(unchanged)" autocomplete="new-password"></label>
+      </div>
+      <label class="check"><input type="checkbox" name="enabled"> Show this camera</label>
+      <label class="check"><input type="checkbox" name="motion"> Detect motion</label>
+      <label class="check"><input type="checkbox" name="alerts"> Send alerts for this camera</label>
+      <label>Motion sensitivity <span class="muted" id="sens-val"></span>
+        <input type="range" name="sensitivity" min="1" max="10" step="1">
+      </label>
+      <p class="hint">Getting alerts from trees, shadows or headlights? Turn this down. Missing people walking past? Turn it up.</p>
+      <p class="muted small" id="edit-meta"></p>
+      <p class="error" id="edit-error" role="alert"></p>
+      <div class="dlg-actions">
+        <button class="btn danger" type="button" id="del-btn">Remove</button>
+        <span class="spacer"></span>
+        <button class="btn" value="cancel" formnovalidate>Cancel</button>
+        <button class="btn primary" value="ok">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="settings-dlg" class="dlg wide">
+    <form method="dialog" class="dlg-body" id="settings-form">
+      <h2>Settings</h2>
+      <fieldset>
+        <legend>Phone notifications</legend>
+        <p class="hint">Install the free <b>ntfy</b> app (App Store or Google Play), tap <b>+</b>, and subscribe to the topic below. Anyone who knows the topic name can read it, so keep the random one.</p>
+        <div class="row">
+          <label>Topic <input name="topic" placeholder="cams-…" pattern="[A-Za-z0-9_-]*" autocomplete="off"></label>
+          <button class="btn self-end" type="button" id="gen-topic">New random topic</button>
+        </div>
+        <details>
+          <summary>Advanced</summary>
+          <label>ntfy server <input name="server" placeholder="https://ntfy.sh"></label>
+          <label>Access token (only for a private ntfy server) <input name="token" type="password" placeholder="(none)" autocomplete="off"></label>
+          <label>Webhook URL (Discord, Home Assistant…) <input name="webhook" type="url" placeholder="https://…"></label>
+        </details>
+        <div class="row"><button class="btn" type="button" id="test-alert">Send a test alert</button><span class="muted" id="test-status" role="status"></span></div>
+      </fieldset>
+      <fieldset>
+        <legend>When to alert</legend>
+        <label class="check"><input type="checkbox" name="motion"> Motion (while alerts are on)</label>
+        <label class="check"><input type="checkbox" name="offline"> A camera goes offline for over a minute, and when it's back</label>
+        <label>Quiet time after an alert, per camera (seconds) <input name="cooldownSec" type="number" min="5" max="3600"></label>
+        <label class="check"><input type="checkbox" name="chime"> Play a sound in this browser on motion</label>
+      </fieldset>
+      <fieldset>
+        <legend>General</legend>
+        <label>Dashboard address (alerts link back here) <input name="publicUrl" placeholder="http://192.168.1.20:8080"></label>
+        <label>Keep activity and snapshots for (days) <input name="retentionDays" type="number" min="1" max="365"></label>
+        <div class="row"><button class="btn danger" type="button" id="clear-ev">Clear all activity</button></div>
+      </fieldset>
+      <fieldset>
+        <legend>Dashboard password</legend>
+        <div class="row">
+          <label>Current <input name="currentPassword" type="password" autocomplete="current-password"></label>
+          <label>New <input name="newPassword" type="password" minlength="8" autocomplete="new-password"></label>
+        </div>
+      </fieldset>
+      <p class="error" id="settings-error" role="alert"></p>
+      <div class="dlg-actions">
+        <button class="btn" type="button" id="logout">Sign out</button>
+        <span class="spacer"></span>
+        <button class="btn" value="cancel" formnovalidate>Cancel</button>
+        <button class="btn primary" value="ok">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="view-dlg" class="dlg viewer">
+    <div class="viewer-body">
+      <div class="viewer-head"><h2 id="view-title"></h2><span class="muted" id="view-sub"></span><span class="spacer"></span>
+        <a class="btn" id="view-dl" download>Download</a>
+        <button class="btn" type="button" id="view-close">Close</button></div>
+      <img id="view-img" alt="">
+    </div>
+  </dialog>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+</body>
+</html>

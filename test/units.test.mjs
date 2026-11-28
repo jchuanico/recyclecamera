@@ -1,0 +1,102 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { MjpegParser } from '../lib/mjpeg.mjs';
+import { detect, parseInfo } from '../lib/dlink.mjs';
+import { MotionDetector, decodeGray, thresholdFor } from '../lib/motion.mjs';
+import { sendNtfy, sendWebhook, headerSafe } from '../lib/alerts.mjs';
+import { parseChallenges } from '../lib/http-auth.mjs';
+import { discover, looksLikeDlink } from '../lib/discover.mjs';
+import { startFakeCamera, makeScene } from './fake-camera.mjs';
+
+const still = await makeScene({ seconds: 2 });
+const moving = await makeScene({ seconds: 2, person: true });
+
+test('MJPEG parser splits frames, even when chunks cut through them', () => {
+  const frames = [];
+  const p = new MjpegParser((f) => frames.push(f));
+  const stream = Buffer.concat(still.slice(0, 3).flatMap((f) => [Buffer.from(`--b\r\nContent-Type: image/jpeg\r\nContent-Length: ${f.length}\r\n\r\n`), f, Buffer.from('\r\n')]));
+  for (let i = 0; i < stream.length; i += 997) p.push(stream.subarray(i, i + 997));
+  assert.equal(frames.length, 3);
+  assert.deepEqual(frames[1], still[1]);
+});
+
+test('MJPEG parser works without Content-Length headers', () => {
+  const frames = [];
+  const p = new MjpegParser((f) => frames.push(f));
+  p.push(Buffer.concat([Buffer.from('--x\r\n\r\n'), still[0], Buffer.from('\r\n--x\r\n\r\n'), still[1]]));
+  assert.equal(frames.length, 2);
+});
+
+test('parses D-Link info.cgi and auth challenges', () => {
+  assert.equal(parseInfo('model=DCS-932L\nversion=2.18\n').model, 'DCS-932L');
+  const ch = parseChallenges(['WWW-Authenticate', 'Digest realm="DCS-5020L", nonce="abc", qop="auth"', 'WWW-Authenticate', 'Basic realm="x"']);
+  assert.equal(ch[0].scheme, 'digest'); assert.equal(ch[0].nonce, 'abc'); assert.equal(ch[1].scheme, 'basic');
+  assert.ok(looksLikeDlink({ realm: 'DCS-930L' }));
+  assert.ok(!looksLikeDlink({ server: 'nginx', body: 'router login' }));
+});
+
+for (const auth of ['basic', 'digest']) {
+  test(`detects a camera with ${auth} login, and reports a wrong password`, async () => {
+    const cam = await startFakeCamera({ auth, model: 'DCS-5020L', frames: still, motionFrames: moving });
+    try {
+      const r = await detect({ host: '127.0.0.1', port: cam.port, user: 'admin', pass: 'secret' });
+      assert.equal(r.model, 'DCS-5020L');
+      assert.equal(r.streamPath, '/video/mjpg.cgi');
+      assert.equal(r.snapshotPath, '/image/jpeg.cgi');
+      assert.equal(r.preview[0], 0xff);
+      await assert.rejects(detect({ host: '127.0.0.1', port: cam.port, user: 'admin', pass: 'wrong' }), { code: 'AUTH' });
+    } finally { await cam.close(); }
+  });
+}
+
+test('falls back to snapshots when a camera has no MJPEG stream', async () => {
+  const cam = await startFakeCamera({ mjpeg: false, frames: still, motionFrames: moving });
+  try {
+    const r = await detect({ host: '127.0.0.1', port: cam.port, user: 'admin', pass: 'secret' });
+    assert.equal(r.streamPath, ''); assert.equal(r.snapshotPath, '/image/jpeg.cgi');
+  } finally { await cam.close(); }
+});
+
+test('unreachable address gives a plain-language error', async () => {
+  await assert.rejects(detect({ host: '127.0.0.1', port: 9, user: 'admin', pass: '' }), { code: 'UNREACHABLE' });
+});
+
+test('motion: quiet on a noisy still picture, fires when someone walks in, ignores lights switching', async () => {
+  const d = new MotionDetector({ sensitivity: 5 });
+  for (const f of still) assert.equal(d.feed(await decodeGray(f)).motion, false);
+  let fired = false;
+  for (const f of moving.slice(0, 6)) fired ||= d.feed(await decodeGray(f)).motion;
+  assert.ok(fired, 'expected motion');
+  const d2 = new MotionDetector();
+  for (let i = 0; i < 5; i++) d2.feed(Buffer.alloc(3072, 40));
+  const r = d2.feed(Buffer.alloc(3072, 200)); // night vision / lights on
+  assert.equal(r.motion, false); assert.equal(r.lighting, true);
+  assert.ok(thresholdFor(10) < thresholdFor(1));
+});
+
+test('ntfy alert sends the snapshot with a title and click-through link', async () => {
+  const calls = [];
+  const fake = async (url, opts) => { calls.push({ url, opts }); return { ok: true, status: 200 }; };
+  await sendNtfy({ server: 'https://ntfy.example/', topic: 'cams-abc' }, { title: 'Motion: Garage', message: 'hi', image: still[0], click: 'http://192.168.1.2:8080/', tags: ['rotating_light'] }, fake);
+  assert.equal(calls[0].url, 'https://ntfy.example/cams-abc');
+  assert.equal(calls[0].opts.method, 'PUT');
+  assert.equal(calls[0].opts.headers.Title, 'Motion: Garage');
+  assert.equal(calls[0].opts.headers.Click, 'http://192.168.1.2:8080/');
+  assert.equal(calls[0].opts.body, still[0]);
+  assert.equal(await sendNtfy({ topic: '' }, {}, fake).then((r) => r.skipped), true);
+  assert.match(headerSafe('Café door'), /^=\?UTF-8\?B\?/);
+  await sendWebhook('https://hook.example/x', { title: 'T', message: 'M' }, fake);
+  assert.equal(JSON.parse(calls[1].opts.body).content, 'T: M');
+});
+
+test('network scan finds a D-Link camera and skips other web devices', async () => {
+  const cam = await startFakeCamera({ auth: 'basic', model: 'DCS-942L', frames: still, motionFrames: moving });
+  const other = (await import('node:http')).createServer((q, s) => s.end('<title>Router</title>'));
+  await new Promise((r) => other.listen(0, '127.0.0.1', r));
+  try {
+    const found = await discover({ hosts: ['127.0.0.1'], ports: [cam.port, other.address().port], useSsdp: false });
+    assert.equal(found.length, 1);
+    assert.equal(found[0].model, 'DCS-942L');
+    assert.equal(found[0].dlink, true);
+  } finally { await cam.close(); other.close(); }
+});

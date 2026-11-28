@@ -1,0 +1,13 @@
+{
+  "name": "recyclecamera",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local dashboard, motion alerts and phone notifications for old D-Link (DCS) IP cameras. No cloud, no dependencies.",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server.mjs",
+    "demo": "node test/demo.mjs",
+    "test": "node --test test/*.test.mjs"
+  }
+}
