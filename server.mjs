@@ -13,6 +13,7 @@ import { discover } from './lib/discover.mjs';
 import { EventStore } from './lib/events.mjs';
 import { MotionDetector, decodeGray, hasFfmpeg } from './lib/motion.mjs';
 import { sendAll } from './lib/alerts.mjs';
+import { Recorder } from './lib/recorder.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(HERE, 'public');
@@ -21,7 +22,7 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
 const COOKIE = 'camdash';
 const SESSION_DAYS = 30;
 
-export async function createApp({ dataDir = path.join(HERE, 'data'), log = console, fetchImpl = fetch, ffmpeg = 'ffmpeg', motionIntervalMs = 500, offlineAfterMs = 20000, offlineAlertDelayMs = 60000 } = {}) {
+export async function createApp({ dataDir = path.join(HERE, 'data'), log = console, fetchImpl = fetch, ffmpeg = 'ffmpeg', motionIntervalMs = 500, offlineAfterMs = 20000, offlineAlertDelayMs = 60000, recordPreMs = 5000, recordPostMs = 10000 } = {}) {
   const config = await new Config(dataDir).load();
   const store = new EventStore(dataDir);
   await store.init();
@@ -61,6 +62,7 @@ export async function createApp({ dataDir = path.join(HERE, 'data'), log = conso
     let busy = false, last = 0;
     cam.on('frame', (jpeg) => {
       if (!motionOk || !cam.cfg.motion || busy || Date.now() - last < motionIntervalMs) return;
+      if (Date.now() < (cam.ignoreMotionUntil || 0)) { cam.detector.bg = null; return; } // camera is being moved
       busy = true; last = Date.now();
       decodeGray(jpeg, { bin: ffmpeg }).then(async (gray) => {
         cam.detector.sensitivity = cam.cfg.sensitivity;
@@ -71,13 +73,32 @@ export async function createApp({ dataDir = path.join(HERE, 'data'), log = conso
         const fresh = now - (cam.lastMotionAt || 0) > C().alerts.cooldownSec * 1000;
         cam.lastMotionAt = now;
         broadcast({ type: 'motion', cameraId: cam.id, score: r.score });
-        if (!fresh) return;
+        const rec = cam.cfg.record ? cam.recorder : null;
+        if (rec?.recording) { rec.motion(); return; } // the clip in progress keeps going
+        if (!fresh && !rec) return;
+        // With recording on, every new clip gets its own Activity entry; phone alerts still respect the cooldown.
         const ev = await store.add({ type: 'motion', cameraId: cam.id, cameraName: cam.cfg.name, message: 'Motion detected', score: r.score, image: jpeg });
+        if (rec) { store.update(ev.id, { recording: true }); record(rec, ev); }
         broadcast({ type: 'event', event: ev });
+        if (!fresh) return;
         broadcast({ type: 'camera', camera: publicCam(cam) });
         await alert(cam, 'motion', `Motion: ${cam.cfg.name}`, `Motion detected on ${cam.cfg.name} at ${new Date().toLocaleTimeString()}`, jpeg, ev);
       }).catch((e) => log.warn?.(`Motion check failed for ${cam.cfg.name}: ${e.message}`)).finally(() => { busy = false; });
     });
+  }
+
+  function record(rec, ev) {
+    const done = rec.motion(store.clipPath(ev.id));
+    done?.then(async (clip) => {
+      if (!store.get(ev.id)) return; // deleted while recording
+      let fields = { recording: undefined };
+      if (clip) {
+        const { size } = await fs.stat(clip.file).catch(() => ({ size: 0 }));
+        if (size) fields = { ...fields, clip: true, clipBytes: size, clipSeconds: clip.seconds };
+      }
+      broadcast({ type: 'event-updated', event: store.update(ev.id, fields) });
+      for (const e of await store.capClips(C().clipsMaxGB * 1024 ** 3)) broadcast({ type: 'event-updated', event: e });
+    }).catch((e) => log.warn?.(`Saving clip failed: ${e.message}`));
   }
 
   function attachStatus(cam) {
@@ -106,6 +127,7 @@ export async function createApp({ dataDir = path.join(HERE, 'data'), log = conso
   function startCam(cfg) {
     const cam = new Camera(cfg, { offlineAfterMs });
     attachStatus(cam); attachMotion(cam);
+    if (motionOk) cam.recorder = new Recorder(cam, { bin: ffmpeg, log, preMs: recordPreMs, postMs: recordPostMs });
     cams.set(cfg.id, cam);
     if (cfg.enabled) cam.start();
     return cam;
@@ -115,6 +137,7 @@ export async function createApp({ dataDir = path.join(HERE, 'data'), log = conso
     const cam = cams.get(id);
     if (!cam) return;
     clearTimeout(cam.offlineTimer);
+    cam.recorder?.stop();
     cam.removeAllListeners(); cam.stop(); cams.delete(id);
   }
 
@@ -136,6 +159,24 @@ export async function createApp({ dataDir = path.join(HERE, 'data'), log = conso
   }
 
   // ---- http helpers ----
+  // Serves a clip with byte-range support, which browsers need to seek and phones need to play at all.
+  async function sendVideo(req, res, file) {
+    let stat;
+    try { stat = await fs.stat(file); } catch { return json(res, 404, { error: 'Not found' }); }
+    const headers = { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, max-age=86400' };
+    const r = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+    let start = 0, end = stat.size - 1;
+    if (r && (r[1] || r[2])) {
+      if (r[1]) { start = Number(r[1]); if (r[2]) end = Math.min(end, Number(r[2])); }
+      else start = Math.max(0, stat.size - Number(r[2]));
+      if (start > end) { res.writeHead(416, { 'Content-Range': `bytes */${stat.size}` }); return res.end(); }
+      res.writeHead(206, { ...headers, 'Content-Range': `bytes ${start}-${end}/${stat.size}`, 'Content-Length': end - start + 1 });
+    } else res.writeHead(200, { ...headers, 'Content-Length': stat.size });
+    if (req.method === 'HEAD') return res.end();
+    const fh = await fs.open(file);
+    fh.createReadStream({ start, end }).on('close', () => fh.close().catch(() => {})).pipe(res);
+  }
+
   const json = (res, code, body) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
   async function readJson(req) {
     if (!/application\/json/.test(req.headers['content-type'] || '')) throw Object.assign(new Error('Expected JSON'), { status: 415 });
@@ -149,8 +190,9 @@ export async function createApp({ dataDir = path.join(HERE, 'data'), log = conso
     const a = C().alerts;
     return {
       armed: C().armed, motionAvailable: motionOk,
+      clips: store.events.reduce((t, e) => (e.clip ? { count: t.count + 1, bytes: t.bytes + (e.clipBytes || 0) } : t), { count: 0, bytes: 0 }),
       cameras: C().cameras.map((c) => publicCam(cams.get(c.id))),
-      settings: { publicUrl: C().publicUrl, retentionDays: C().retentionDays, alerts: { motion: a.motion, offline: a.offline, cooldownSec: a.cooldownSec, webhook: a.webhook, ntfy: { server: a.ntfy.server, topic: a.ntfy.topic, hasToken: !!a.ntfy.token } } },
+      settings: { publicUrl: C().publicUrl, retentionDays: C().retentionDays, clipsMaxGB: C().clipsMaxGB, alerts: { motion: a.motion, offline: a.offline, cooldownSec: a.cooldownSec, webhook: a.webhook, ntfy: { server: a.ntfy.server, topic: a.ntfy.topic, hasToken: !!a.ntfy.token } } },
       suggestedUrl: guessUrl(),
     };
   }
@@ -166,7 +208,7 @@ export async function createApp({ dataDir = path.join(HERE, 'data'), log = conso
     if (typeof body.pass === 'string') out.pass = body.pass.slice(0, 200);
     if (body.port != null) out.port = Math.min(65535, Math.max(1, Number(body.port) || 80));
     if (body.sensitivity != null) out.sensitivity = Math.min(10, Math.max(1, Math.round(Number(body.sensitivity) || 5)));
-    for (const k of ['enabled', 'motion', 'alerts']) if (typeof body[k] === 'boolean') out[k] = body[k];
+    for (const k of ['enabled', 'motion', 'alerts', 'record']) if (typeof body[k] === 'boolean') out[k] = body[k];
     if (out.host) out.host = out.host.replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
     if (out.host && /:(\d+)$/.test(out.host) && body.port == null) { out.port = Number(RegExp.$1); out.host = out.host.replace(/:\d+$/, ''); }
     return out;
@@ -225,6 +267,10 @@ export async function createApp({ dataDir = path.join(HERE, 'data'), log = conso
       if (cm[2] === 'move' && m === 'POST') {
         if (!hasPanTilt(cam.cfg.model)) return json(res, 400, { error: 'This camera model can’t pan or tilt.' });
         const body = await readJson(req);
+        // The picture changes while the camera turns: that isn't motion. Ignore it until the move is over
+        // (a full sweep home can take a while), then re-learn what the new view looks like.
+        const degrees = body.home === true ? 180 : Math.abs(Number(body.pan) || 0) + Math.abs(Number(body.tilt) || 0);
+        cam.ignoreMotionUntil = Math.max(cam.ignoreMotionUntil || 0, Date.now() + 2500 + Math.min(degrees, 360) * 40);
         try { await panTilt(cam.client, { pan: body.pan, tilt: body.tilt, home: body.home === true }); }
         catch (e) { return json(res, e.code === 'AUTH' ? 401 : 502, { error: e.message, code: e.code || 'ERROR' }); }
         return json(res, 200, { ok: true });
@@ -263,10 +309,13 @@ export async function createApp({ dataDir = path.join(HERE, 'data'), log = conso
         return res.end(img);
       } catch { return json(res, 404, { error: 'Not found' }); }
     }
+    const vm = /^\/api\/events\/([\w-]+)\.mp4$/.exec(p);
+    if (vm && m === 'GET') return sendVideo(req, res, store.clipPath(vm[1]));
     if (p === '/api/settings' && m === 'POST') {
       const b = await readJson(req); const a = C().alerts;
       if (typeof b.armed === 'boolean') C().armed = b.armed;
       if (str(b.publicUrl) !== undefined) C().publicUrl = str(b.publicUrl).replace(/\/+$/, '');
+      if (b.clipsMaxGB != null) C().clipsMaxGB = Math.min(2000, Math.max(1, Number(b.clipsMaxGB) || 10));
       if (b.retentionDays != null) C().retentionDays = Math.min(365, Math.max(1, Number(b.retentionDays) || 14));
       if (b.alerts) {
         if (typeof b.alerts.motion === 'boolean') a.motion = b.alerts.motion;

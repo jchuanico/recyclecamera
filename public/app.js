@@ -143,14 +143,19 @@ setInterval(() => { for (const c of S.cameras) updateTile(c); renderEventTimes()
 
 // ---------- events ----------
 function evThumb(ev) {
-  if (ev.image) return h('img', { class: 'thumb', src: `/api/events/${ev.id}.jpg`, alt: '', loading: 'lazy' });
-  return h('span', { class: 'thumb', 'aria-hidden': 'true' }, ev.type === 'offline' ? '⚠' : '✓');
+  if (!ev.image) return h('span', { class: 'thumb', 'aria-hidden': 'true' }, ev.type === 'offline' ? '⚠' : '✓');
+  const img = h('img', { src: `/api/events/${ev.id}.jpg`, alt: '', loading: 'lazy' });
+  const badge = ev.clip ? h('span', { class: 'clip-badge' }, `▶ ${clipLength(ev.clipSeconds)}`)
+    : ev.recording ? h('span', { class: 'clip-badge rec' }, '● Recording') : null;
+  return h('span', { class: 'thumb' }, img, badge);
 }
+function clipLength(s) { s = Math.max(1, s || 0); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }
+const fmtBytes = (b) => (b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(1)} GB` : `${Math.round(b / 1024 ** 2)} MB`);
 const EV_TITLE = { motion: 'Motion', offline: 'Went offline', online: 'Back online' };
 function evItem(ev, fresh = false) {
   return h('li', { class: `ev ${ev.type}${fresh ? ' new' : ''}`, tabindex: '0', 'data-id': ev.id,
     onclick: () => openEvent(ev), onkeydown: (e) => { if (e.key === 'Enter') openEvent(ev); } },
-    evThumb(ev), h('div', {}, h('div', { class: 't1' }, `${EV_TITLE[ev.type] || ev.type} · ${ev.cameraName}`), h('div', { class: 't2', 'data-time': ev.time, title: clock(ev.time) }, ago(ev.time))));
+    evThumb(ev), h('div', {}, h('div', { class: 't1' }, `${ev.clip ? 'Motion video' : EV_TITLE[ev.type] || ev.type} · ${ev.cameraName}`), h('div', { class: 't2', 'data-time': ev.time, title: clock(ev.time) }, ago(ev.time))));
 }
 function renderEvents() {
   const list = S.events.filter((e) => !S.filter || e.cameraId === S.filter);
@@ -225,7 +230,7 @@ function setViewing(cam) {
 function openViewer(id) {
   const cam = S.cameras.find((c) => c.id === id);
   if (!cam) return;
-  setViewing(cam);
+  setViewing(cam); showVideo(null);
   $('#view-title').textContent = cam.name;
   $('#view-sub').textContent = `${STATUS_TEXT[cam.status] || ''} · ${cam.host}`;
   $('#view-img').src = `/api/cameras/${id}/stream`;
@@ -234,17 +239,27 @@ function openViewer(id) {
   $('#view-dl').download = `${cam.name}-${new Date().toISOString().slice(0, 19).replace(/:/g, '')}.jpg`;
   $('#view-dlg').showModal();
 }
+function showVideo(src) {
+  const v = $('#view-video');
+  vimg.hidden = !!src; v.hidden = !src;
+  if (src) { v.src = src; v.play().catch(() => {}); } else { v.pause(); v.removeAttribute('src'); v.load(); }
+}
 function openEvent(ev) {
   setViewing(null);
-  $('#view-title').textContent = `${EV_TITLE[ev.type] || ev.type} · ${ev.cameraName}`;
-  $('#view-sub').textContent = clock(ev.time);
-  if (ev.image) { $('#view-img').src = `/api/events/${ev.id}.jpg`; $('#view-dl').hidden = false; $('#view-dl').href = `/api/events/${ev.id}.jpg`; $('#view-dl').download = `${ev.cameraName}-${ev.time.slice(0, 19).replace(/:/g, '')}.jpg`; }
+  $('#view-title').textContent = `${ev.clip ? 'Motion video' : EV_TITLE[ev.type] || ev.type} · ${ev.cameraName}`;
+  $('#view-sub').textContent = clock(ev.time) + (ev.recording ? ' · still recording, the video appears when it finishes' : '');
+  showVideo(null);
+  if (ev.clip) {
+    showVideo(`/api/events/${ev.id}.mp4`); vimg.removeAttribute('src');
+    $('#view-dl').hidden = false; $('#view-dl').href = `/api/events/${ev.id}.mp4`;
+    $('#view-dl').download = `${ev.cameraName}-${ev.time.slice(0, 19).replace(/:/g, '')}.mp4`;
+  } else if (ev.image) { $('#view-img').src = `/api/events/${ev.id}.jpg`; $('#view-dl').hidden = false; $('#view-dl').href = `/api/events/${ev.id}.jpg`; $('#view-dl').download = `${ev.cameraName}-${ev.time.slice(0, 19).replace(/:/g, '')}.jpg`; }
   else { $('#view-img').removeAttribute('src'); $('#view-dl').hidden = true; }
   $('#view-img').alt = ev.message || '';
   $('#view-dlg').showModal();
 }
 $('#view-close').addEventListener('click', () => $('#view-dlg').close());
-$('#view-dlg').addEventListener('close', () => { $('#view-img').removeAttribute('src'); $('#view-dl').hidden = false; if (location.hash) history.replaceState(null, '', location.pathname); });
+$('#view-dlg').addEventListener('close', () => { showVideo(null); $('#view-img').removeAttribute('src'); $('#view-dl').hidden = false; if (location.hash) history.replaceState(null, '', location.pathname); });
 
 // ---------- add camera ----------
 function openAdd() {
@@ -290,7 +305,8 @@ function openEdit(id) {
   const f = $('#edit-form');
   for (const k of ['name', 'host', 'port', 'user']) f[k].value = cam[k] ?? '';
   f.pass.value = '';
-  for (const k of ['enabled', 'motion', 'alerts']) f[k].checked = !!cam[k];
+  for (const k of ['enabled', 'motion', 'alerts', 'record']) f[k].checked = !!cam[k];
+  f.record.disabled = !S.motionAvailable;
   f.sensitivity.value = cam.sensitivity; $('#sens-val').textContent = `(${cam.sensitivity} of 10)`;
   $('#edit-meta').textContent = [cam.model, cam.streamPath ? `live stream ${cam.streamPath}` : `snapshots ${cam.snapshotPath}`, cam.fps ? `${cam.fps} fps` : ''].filter(Boolean).join(' · ');
   $('#edit-error').textContent = '';
@@ -302,7 +318,7 @@ $('#edit-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.target;
   try {
-    await api(`/api/cameras/${editing.id}`, { method: 'PATCH', body: { name: f.name.value, host: f.host.value, port: Number(f.port.value) || 80, user: f.user.value, pass: f.pass.value, enabled: f.enabled.checked, motion: f.motion.checked, alerts: f.alerts.checked, sensitivity: Number(f.sensitivity.value) } });
+    await api(`/api/cameras/${editing.id}`, { method: 'PATCH', body: { name: f.name.value, host: f.host.value, port: Number(f.port.value) || 80, user: f.user.value, pass: f.pass.value, enabled: f.enabled.checked, motion: f.motion.checked, alerts: f.alerts.checked, record: f.record.checked, sensitivity: Number(f.sensitivity.value) } });
     $('#edit-dlg').close(); await refresh();
   } catch (err) { $('#edit-error').textContent = err.message; }
 });
@@ -318,13 +334,14 @@ function openSettings() {
   f.topic.value = s.alerts.ntfy.topic; f.server.value = s.alerts.ntfy.server; f.token.value = ''; f.token.placeholder = s.alerts.ntfy.hasToken ? '(saved)' : '(none)';
   f.webhook.value = s.alerts.webhook; f.motion.checked = s.alerts.motion; f.offline.checked = s.alerts.offline;
   f.cooldownSec.value = s.alerts.cooldownSec; f.chime.checked = chimeOn();
-  f.publicUrl.value = s.publicUrl || S.suggestedUrl || ''; f.retentionDays.value = s.retentionDays;
+  f.publicUrl.value = s.publicUrl || S.suggestedUrl || ''; f.retentionDays.value = s.retentionDays; f.clipsMaxGB.value = s.clipsMaxGB;
+  $('#clips-usage').textContent = S.clips?.count ? `${S.clips.count} clips saved, using ${fmtBytes(S.clips.bytes)}. The oldest are deleted first when the limit is reached.` : 'No video clips saved yet.';
   f.currentPassword.value = ''; f.newPassword.value = '';
   $('#settings-error').textContent = ''; $('#test-status').textContent = '';
   $('#settings-dlg').showModal();
 }
 function settingsBody(f, withPassword = true) {
-  const b = { publicUrl: f.publicUrl.value, retentionDays: Number(f.retentionDays.value),
+  const b = { publicUrl: f.publicUrl.value, retentionDays: Number(f.retentionDays.value), clipsMaxGB: Number(f.clipsMaxGB.value),
     alerts: { motion: f.motion.checked, offline: f.offline.checked, cooldownSec: Number(f.cooldownSec.value), webhook: f.webhook.value, ntfy: { topic: f.topic.value, server: f.server.value, token: f.token.value } } };
   if (withPassword && f.newPassword.value) { b.newPassword = f.newPassword.value; b.currentPassword = f.currentPassword.value; }
   return b;
@@ -373,6 +390,7 @@ $('#arm').addEventListener('click', async () => {
 // ---------- state + live updates ----------
 function applyState(st) {
   S.cameras = st.cameras; S.armed = st.armed; S.settings = st.settings; S.suggestedUrl = st.suggestedUrl;
+  S.motionAvailable = st.motionAvailable; if (st.clips) S.clips = st.clips;
   renderArm(); renderGrid();
   const warn = [];
   if (!st.motionAvailable) warn.push('ffmpeg is not installed on the computer running the dashboard, so motion detection is off. Live view still works.');
@@ -402,6 +420,11 @@ function connectLive() {
       if (!S.filter || S.filter === ev.cameraId) { $('#ev-list').prepend(evItem(ev, true)); $('#ev-empty').hidden = true; }
       if (ev.type === 'motion') { chime(); toast(`Motion on ${ev.cameraName}`, true); }
       else toast(`${ev.cameraName}: ${ev.message}`, ev.type === 'offline');
+    } else if (msg.type === 'event-updated' && msg.event) {
+      const i = S.events.findIndex((e) => e.id === msg.event.id);
+      if (i >= 0) S.events[i] = msg.event;
+      const li = document.querySelector(`.ev[data-id="${msg.event.id}"]`);
+      if (li) li.replaceWith(evItem(msg.event));
     } else if (msg.type === 'events-cleared') { S.events = []; renderEvents(); }
   };
   live.onerror = () => { /* EventSource reconnects by itself */ };

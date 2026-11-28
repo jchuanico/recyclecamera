@@ -85,6 +85,7 @@
       <label class="check"><input type="checkbox" name="enabled"> Show this camera</label>
       <label class="check"><input type="checkbox" name="motion"> Detect motion</label>
       <label class="check"><input type="checkbox" name="alerts"> Send alerts for this camera</label>
+      <label class="check"><input type="checkbox" name="record"> Record a video clip when there's motion</label>
       <label>Motion sensitivity <span class="muted" id="sens-val"></span>
         <input type="range" name="sensitivity" min="1" max="10" step="1">
       </label>
@@ -128,7 +129,9 @@
       <fieldset>
         <legend>General</legend>
         <label>Dashboard address (alerts link back here) <input name="publicUrl" placeholder="http://192.168.1.20:8080"></label>
-        <label>Keep activity and snapshots for (days) <input name="retentionDays" type="number" min="1" max="365"></label>
+        <label>Keep activity, snapshots and video clips for (days) <input name="retentionDays" type="number" min="1" max="365"></label>
+        <label>Most disk space video clips may use (GB) <input name="clipsMaxGB" type="number" min="1" max="2000"></label>
+        <p class="hint" id="clips-usage"></p>
         <div class="row"><button class="btn danger" type="button" id="clear-ev">Clear all activity</button></div>
       </fieldset>
       <fieldset>
@@ -155,6 +158,7 @@
         <button class="btn" type="button" id="view-close">Close</button></div>
       <div class="viewer-stage" id="view-stage">
         <img id="view-img" alt="" draggable="false">
+        <video id="view-video" controls playsinline hidden></video>
         <p class="ptz-hint" id="view-hint" hidden>Drag the picture to look around, or tap a spot to centre on it. Arrow keys work too.</p>
       </div>
     </div>

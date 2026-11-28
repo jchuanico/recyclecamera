@@ -20,7 +20,7 @@ test('end to end: sign in, add camera, live view, motion alert, pause, offline a
   const camPort = cam.port;
   const sent = [];
   const fetchImpl = async (url, opts) => { sent.push({ url, ...opts }); return { ok: true, status: 200 }; };
-  const app = await createApp({ dataDir: dir, log: { warn() {}, error() {} }, fetchImpl, motionIntervalMs: 150, offlineAfterMs: 1500, offlineAlertDelayMs: 500 });
+  const app = await createApp({ dataDir: dir, log: { warn() {}, error() {} }, fetchImpl, motionIntervalMs: 150, offlineAfterMs: 1500, offlineAlertDelayMs: 500, recordPreMs: 1000, recordPostMs: 800 });
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
   let cookie = '';
@@ -82,6 +82,17 @@ test('end to end: sign in, add camera, live view, motion alert, pause, offline a
     assert.equal(push.headers.Click, `http://192.168.1.20:8080/#event=${ev.id}`);
     assert.ok(Buffer.isBuffer(push.body));
     cam.motion(false);
+
+    // ...and a video clip of it, playable (and seekable) in the browser
+    const withClip = await until(async () => (await call('/api/events')).body.events.find((e) => e.id === ev.id && e.clip));
+    assert.ok(withClip.clipBytes > 0 && withClip.clipSeconds >= 1, JSON.stringify(withClip));
+    assert.equal(withClip.recording, undefined);
+    const part = await fetch(`${base}/api/events/${ev.id}.mp4`, { headers: { Cookie: cookie, Range: 'bytes=0-99' } });
+    assert.equal(part.status, 206);
+    assert.equal(part.headers.get('content-range'), `bytes 0-99/${withClip.clipBytes}`);
+    assert.equal(Buffer.from(await part.arrayBuffer()).subarray(4, 8).toString(), 'ftyp', 'a real MP4');
+    assert.equal((await fetch(`${base}/api/events/${ev.id}.mp4`)).status, 401, 'clips need sign-in');
+    assert.equal((await call('/api/state')).body.clips.count, 1);
 
     // paused: motion is still recorded, but the phone stays quiet
     assert.equal((await call('/api/settings', { method: 'POST', body: { armed: false } })).body.armed, false);

@@ -121,3 +121,23 @@ test('network scan finds a D-Link camera and skips other web devices', async () 
     assert.equal(found[0].dlink, true);
   } finally { await cam.close(); other.close(); }
 });
+
+test('video clips: the oldest are deleted first when clips go over the disk limit', async () => {
+  const { EventStore } = await import('../lib/events.mjs');
+  const fsp = await import('node:fs/promises'); const os = await import('node:os'); const path = await import('node:path');
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'clips-'));
+  const store = new EventStore(dir); await store.init();
+  const evs = [];
+  for (let i = 0; i < 3; i++) {
+    const ev = await store.add({ type: 'motion', cameraId: 'c', cameraName: 'Yard', message: 'Motion' });
+    await fsp.writeFile(store.clipPath(ev.id), Buffer.alloc(1000));
+    store.update(ev.id, { clip: true, clipBytes: 1000, clipSeconds: 10 });
+    evs.push(ev);
+  }
+  const changed = await store.capClips(2500);
+  assert.deepEqual(changed.map((e) => e.id), [evs[0].id], 'only the oldest clip goes');
+  assert.equal(store.get(evs[0].id).clip, undefined); assert.ok(store.get(evs[0].id), 'its event stays');
+  await assert.rejects(fsp.access(store.clipPath(evs[0].id)));
+  await store.clear();
+  await assert.rejects(fsp.access(store.clipPath(evs[2].id)), 'clearing activity deletes clips too');
+});
