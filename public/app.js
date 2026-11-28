@@ -97,7 +97,8 @@ function makeTile(cam) {
   const meta = h('span', { class: 'meta' });
   const el = h('article', { class: 'card tile', 'data-id': cam.id },
     h('div', { class: 'feed', onclick: () => openViewer(cam.id) }, img, over,
-      h('span', { class: 'chip' }, dot, name), h('span', { class: 'chip motion-chip' }, 'Motion')),
+      h('span', { class: 'chip' }, dot, name), h('span', { class: 'chip motion-chip' }, 'Motion'),
+      cam.ptz && ptzPad(cam.id)),
     h('div', { class: 'tile-foot' }, meta,
       h('button', { class: 'btn expand', type: 'button', onclick: () => openViewer(cam.id), title: 'Full size' }, 'Expand'),
       h('button', { class: 'btn', type: 'button', onclick: () => openEdit(cam.id), 'aria-label': `Settings for ${cam.name}` }, 'Settings')));
@@ -164,10 +165,67 @@ async function loadEvents() {
 }
 $('#ev-filter').addEventListener('change', (e) => { S.filter = e.target.value; loadEvents(); });
 
+// ---------- pan / tilt ----------
+const FOV = { h: 45, v: 34 }; // roughly how many degrees a DCS-5010L sees across and down the picture
+const STEP = 15;
+async function move(id, m) {
+  try { await api(`/api/cameras/${id}/move`, { method: 'POST', body: m }); }
+  catch (err) { toast(err.message, true); }
+}
+function ptzPad(id) {
+  const b = (label, title, m, cls) => h('button', { class: `ptz-btn ${cls}`, type: 'button', title, 'aria-label': title,
+    onclick: (e) => { e.stopPropagation(); move(id, m); } }, label);
+  return h('div', { class: 'ptz-pad', onclick: (e) => e.stopPropagation() },
+    b('▲', 'Look up', { tilt: STEP }, 'up'), b('◀', 'Turn left', { pan: -STEP }, 'left'),
+    b('⌂', 'Back to the middle', { home: true }, 'home'),
+    b('▶', 'Turn right', { pan: STEP }, 'right'), b('▼', 'Look down', { tilt: -STEP }, 'down'));
+}
+
+// In the full-size view: drag the picture to look around (like moving a map), tap a spot to centre on it.
+let viewing = null, drag = null;
+const vimg = $('#view-img');
+function picRect() { // the area the picture actually fills (it's letterboxed with object-fit: contain)
+  const r = vimg.getBoundingClientRect(), iw = vimg.naturalWidth || 4, ih = vimg.naturalHeight || 3;
+  const s = Math.min(r.width / iw, r.height / ih), w = iw * s, hh = ih * s;
+  return { left: r.left + (r.width - w) / 2, top: r.top + (r.height - hh) / 2, width: w, height: hh };
+}
+function endDrag() { drag = null; vimg.style.transform = ''; vimg.classList.remove('dragging'); }
+vimg.addEventListener('pointerdown', (e) => {
+  if (!viewing?.ptz || e.button > 0) return;
+  e.preventDefault(); drag = { x: e.clientX, y: e.clientY };
+  vimg.setPointerCapture(e.pointerId); vimg.classList.add('dragging');
+});
+vimg.addEventListener('pointermove', (e) => { if (drag) vimg.style.transform = `translate(${e.clientX - drag.x}px, ${e.clientY - drag.y}px)`; });
+vimg.addEventListener('pointercancel', endDrag);
+vimg.addEventListener('pointerup', (e) => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y, r = picRect();
+  endDrag();
+  let pan, tilt;
+  if (Math.hypot(dx, dy) < 6) { // a tap
+    pan = ((e.clientX - r.left) / r.width - 0.5) * FOV.h;
+    tilt = (0.5 - (e.clientY - r.top) / r.height) * FOV.v;
+  } else { pan = (-dx / r.width) * FOV.h; tilt = (dy / r.height) * FOV.v; }
+  pan = Math.abs(pan) < 2 ? 0 : Math.round(pan); tilt = Math.abs(tilt) < 2 ? 0 : Math.round(tilt);
+  if (pan || tilt) move(viewing.id, { pan, tilt });
+});
+$('#view-dlg').addEventListener('keydown', (e) => {
+  const m = { ArrowUp: { tilt: STEP }, ArrowDown: { tilt: -STEP }, ArrowLeft: { pan: -STEP }, ArrowRight: { pan: STEP }, Home: { home: true } }[e.key];
+  if (viewing?.ptz && m) { e.preventDefault(); move(viewing.id, m); }
+});
+function setViewing(cam) {
+  viewing = cam; endDrag();
+  $('#view-stage').querySelector('.ptz-pad')?.remove();
+  if (cam?.ptz) $('#view-stage').append(ptzPad(cam.id));
+  $('#view-hint').hidden = !cam?.ptz;
+  vimg.classList.toggle('can-move', !!cam?.ptz);
+}
+
 // ---------- viewer ----------
 function openViewer(id) {
   const cam = S.cameras.find((c) => c.id === id);
   if (!cam) return;
+  setViewing(cam);
   $('#view-title').textContent = cam.name;
   $('#view-sub').textContent = `${STATUS_TEXT[cam.status] || ''} · ${cam.host}`;
   $('#view-img').src = `/api/cameras/${id}/stream`;
@@ -177,6 +235,7 @@ function openViewer(id) {
   $('#view-dlg').showModal();
 }
 function openEvent(ev) {
+  setViewing(null);
   $('#view-title').textContent = `${EV_TITLE[ev.type] || ev.type} · ${ev.cameraName}`;
   $('#view-sub').textContent = clock(ev.time);
   if (ev.image) { $('#view-img').src = `/api/events/${ev.id}.jpg`; $('#view-dl').hidden = false; $('#view-dl').href = `/api/events/${ev.id}.jpg`; $('#view-dl').download = `${ev.cameraName}-${ev.time.slice(0, 19).replace(/:/g, '')}.jpg`; }

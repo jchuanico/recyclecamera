@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MjpegParser } from '../lib/mjpeg.mjs';
-import { detect, parseInfo } from '../lib/dlink.mjs';
+import { detect, parseInfo, hasPanTilt, panTiltPath, panTilt } from '../lib/dlink.mjs';
+import { CamClient } from '../lib/http-auth.mjs';
 import { MotionDetector, decodeGray, thresholdFor } from '../lib/motion.mjs';
 import { sendNtfy, sendWebhook, headerSafe } from '../lib/alerts.mjs';
 import { parseChallenges } from '../lib/http-auth.mjs';
@@ -33,6 +34,8 @@ test('parses D-Link info.cgi and auth challenges', () => {
   assert.equal(ch[0].scheme, 'digest'); assert.equal(ch[0].nonce, 'abc'); assert.equal(ch[1].scheme, 'basic');
   assert.ok(looksLikeDlink({ realm: 'DCS-930L' }));
   assert.ok(!looksLikeDlink({ server: 'nginx', body: 'router login' }));
+  assert.ok(!looksLikeDlink({ body: '<div class="mastheadLinks">HP LaserJet</div>' })); // "dLink" inside a word
+  assert.ok(looksLikeDlink({ body: 'D-Link Corporation' }) && looksLikeDlink({ server: 'dlink-webs' }));
 });
 
 for (const auth of ['basic', 'digest']) {
@@ -87,6 +90,24 @@ test('ntfy alert sends the snapshot with a title and click-through link', async 
   assert.match(headerSafe('Café door'), /^=\?UTF-8\?B\?/);
   await sendWebhook('https://hook.example/x', { title: 'T', message: 'M' }, fake);
   assert.equal(JSON.parse(calls[1].opts.body).content, 'T: M');
+});
+
+test('pan/tilt: picks the right D-Link move command and only for DCS-5000 models', async () => {
+  assert.ok(hasPanTilt('DCS-5010L') && hasPanTilt('dcs-5020l') && !hasPanTilt('DCS-932L') && !hasPanTilt(''));
+  const q = (m) => Object.fromEntries(new URL('http://x' + panTiltPath(m)).searchParams);
+  assert.deepEqual(q({ pan: 15 }), { PanSingleMoveDegree: '15', TiltSingleMoveDegree: '1', PanTiltSingleMove: '5' });
+  assert.equal(q({ pan: -20, tilt: 10 }).PanTiltSingleMove, '0'); // up-left
+  assert.equal(q({ tilt: -10 }).PanTiltSingleMove, '7'); // down
+  assert.equal(q({ pan: 9, tilt: -4 }).PanTiltSingleMove, '8'); // down-right
+  assert.equal(q({ home: true }).PanTiltSingleMove, '4');
+  assert.equal(q({ pan: 999 }).PanSingleMoveDegree, '180');
+  assert.equal(panTiltPath({ pan: 0, tilt: 0 }), null);
+  const cam = await startFakeCamera({ auth: 'digest', model: 'DCS-5010L', frames: still });
+  try {
+    await panTilt(new CamClient({ host: '127.0.0.1', port: cam.port, user: 'admin', pass: 'secret' }), { pan: -15 });
+    assert.ok(cam.requests.some((u) => u.startsWith('/pantiltcontrol.cgi') && u.endsWith('PanTiltSingleMove=3')));
+    await assert.rejects(panTilt(new CamClient({ host: '127.0.0.1', port: cam.port, user: 'admin', pass: 'wrong' }), { pan: 5 }), { code: 'AUTH' });
+  } finally { await cam.close(); }
 });
 
 test('network scan finds a D-Link camera and skips other web devices', async () => {

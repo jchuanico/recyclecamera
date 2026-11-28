@@ -57,6 +57,7 @@ export async function startFakeCamera({ model = 'DCS-930L', auth = 'basic', user
       return res.end('Unauthorized');
     }
     if (req.url === '/common/info.cgi') { res.writeHead(200, { 'Content-Type': 'text/plain' }); return res.end(`model=${model}\nversion=1.09\nbuild=8\nname=${model}\nbrand=D-Link\n`); }
+    if (req.url.startsWith('/pantiltcontrol.cgi')) { res.writeHead(204); return res.end(); }
     if (req.url === '/image/jpeg.cgi') { res.writeHead(200, { 'Content-Type': 'image/jpeg' }); return res.end(frame()); }
     if (req.url === '/video/mjpg.cgi' && mjpeg) {
       res.writeHead(200, { 'Content-Type': 'multipart/x-mixed-replace;boundary=--video boundary--' });

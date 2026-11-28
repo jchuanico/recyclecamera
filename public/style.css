@@ -116,6 +116,23 @@ details[open] { display: grid; gap: 10px; }
 .viewer-body { display: grid; }
 .viewer-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; background: var(--panel); flex-wrap: wrap; }
 .viewer img { width: 100%; max-height: calc(100vh - 120px); object-fit: contain; display: block; }
+.viewer-stage { position: relative; overflow: hidden; }
+.viewer img.can-move { cursor: grab; touch-action: none; user-select: none; }
+.viewer img.dragging { cursor: grabbing; opacity: .85; }
+.ptz-hint { position: absolute; left: 50%; bottom: 12px; translate: -50% 0; margin: 0; padding: 5px 12px; border-radius: 999px; background: rgb(0 0 0 / .55); color: #fff; font-size: 13px; pointer-events: none; text-align: center; max-width: calc(100% - 200px); }
+
+/* pan / tilt buttons: a small cross in the bottom-right corner of the picture */
+.ptz-pad { position: absolute; right: 10px; bottom: 10px; display: grid; grid-template: repeat(3, 34px) / repeat(3, 34px); gap: 3px; cursor: default; }
+.ptz-btn { appearance: none; border: 0; border-radius: 8px; background: rgb(0 0 0 / .5); color: #fff; font-size: 14px; cursor: pointer; display: grid; place-items: center; backdrop-filter: blur(4px); }
+.ptz-btn:hover { background: rgb(0 0 0 / .75); }
+.ptz-btn:active { background: var(--accent); color: var(--accent-ink); }
+.ptz-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ptz-btn.up { grid-area: 1 / 2; } .ptz-btn.left { grid-area: 2 / 1; } .ptz-btn.home { grid-area: 2 / 2; font-size: 16px; }
+.ptz-btn.right { grid-area: 2 / 3; } .ptz-btn.down { grid-area: 3 / 2; }
+.tile .ptz-pad { opacity: .35; transition: opacity .15s; }
+.tile:hover .ptz-pad, .tile .ptz-pad:focus-within { opacity: 1; }
+@media (hover: none) { .tile .ptz-pad { opacity: .9; } }
+.viewer .ptz-pad { grid-template: repeat(3, 44px) / repeat(3, 44px); right: 14px; bottom: 14px; }
 
 .toasts { position: fixed; right: 16px; bottom: 16px; display: grid; gap: 8px; z-index: 20; max-width: calc(100vw - 32px); }
 .toast { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 10px; padding: 10px 14px; box-shadow: var(--shadow); font-size: 14px; min-width: 240px; }

@@ -8,7 +8,7 @@ import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Config, CAMERA_DEFAULTS, newPassword } from './lib/config.mjs';
 import { Camera } from './lib/camera.mjs';
-import { detect } from './lib/dlink.mjs';
+import { detect, hasPanTilt, panTilt } from './lib/dlink.mjs';
 import { discover } from './lib/discover.mjs';
 import { EventStore } from './lib/events.mjs';
 import { MotionDetector, decodeGray, hasFfmpeg } from './lib/motion.mjs';
@@ -42,7 +42,7 @@ export async function createApp({ dataDir = path.join(HERE, 'data'), log = conso
 
   function publicCam(cam) {
     const { pass, ...cfg } = cam.cfg;
-    return { ...cfg, hasPassword: !!pass, status: cam.status, error: cam.error, fps: cam.fps, lastFrameAt: cam.lastFrameAt || null, lastMotionAt: cam.lastMotionAt || null, motionScore: cam.motionScore ?? null };
+    return { ...cfg, hasPassword: !!pass, ptz: hasPanTilt(cfg.model), status: cam.status, error: cam.error, fps: cam.fps, lastFrameAt: cam.lastFrameAt || null, lastMotionAt: cam.lastMotionAt || null, motionScore: cam.motionScore ?? null };
   }
 
   async function alert(cam, type, title, message, image, ev) {
@@ -212,7 +212,7 @@ export async function createApp({ dataDir = path.join(HERE, 'data'), log = conso
         return json(res, e.code === 'AUTH' ? 401 : 422, { error: e.message, code: e.code || 'ERROR' });
       }
     }
-    const cm = /^\/api\/cameras\/([\w]+)(?:\/(stream|snapshot\.jpg))?$/.exec(p);
+    const cm = /^\/api\/cameras\/([\w]+)(?:\/(stream|snapshot\.jpg|move))?$/.exec(p);
     if (cm) {
       const cam = cams.get(cm[1]);
       if (!cam) return json(res, 404, { error: 'No such camera' });
@@ -221,6 +221,13 @@ export async function createApp({ dataDir = path.join(HERE, 'data'), log = conso
         if (!cam.lastFrame) return json(res, 503, { error: 'No picture yet' });
         res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' });
         return res.end(cam.lastFrame);
+      }
+      if (cm[2] === 'move' && m === 'POST') {
+        if (!hasPanTilt(cam.cfg.model)) return json(res, 400, { error: 'This camera model can’t pan or tilt.' });
+        const body = await readJson(req);
+        try { await panTilt(cam.client, { pan: body.pan, tilt: body.tilt, home: body.home === true }); }
+        catch (e) { return json(res, e.code === 'AUTH' ? 401 : 502, { error: e.message, code: e.code || 'ERROR' }); }
+        return json(res, 200, { ok: true });
       }
       if (!cm[2] && m === 'PATCH') {
         const body = await readJson(req);

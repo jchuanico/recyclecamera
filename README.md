@@ -62,8 +62,28 @@ User=pi
 WantedBy=multi-user.target
 ```
 
-Then run `sudo systemctl enable --now camera-dashboard`. On Windows, use Task Scheduler with
-"At startup" → `node server.mjs`.
+Then run `sudo systemctl enable --now camera-dashboard`.
+
+On Windows, run this once from the `recyclecamera` folder:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File windows\make-shortcut.ps1
+```
+
+It adds a **Security Cams** desktop shortcut, which starts the dashboard if needed and opens it, and a shortcut in
+your Startup folder, which starts the dashboard quietly whenever you sign in to Windows.
+
+So phones can reach the dashboard, allow it through Windows Firewall from your home network only (run in an
+administrator PowerShell):
+
+```powershell
+New-NetFirewallRule -DisplayName "Camera Dashboard (home network only)" -Direction Inbound -Protocol TCP -LocalPort 8080 -Action Allow -Profile Private -RemoteAddress LocalSubnet
+```
+
+## Moving the camera
+
+Pan/tilt models (DCS-5010L, 5020L, 5222L and other DCS-5000 series) get an arrow pad on their tile. In the
+full-size view you can also drag the picture to look around, tap a spot to centre on it, or use the arrow keys.
 
 Settings, camera logins and snapshots are stored in `data/`, which only your user account can read.
 Options: `PORT` (default 8080), `DATA_DIR`, `HOST`, and `DASHBOARD_PASSWORD` (sets the first password).
