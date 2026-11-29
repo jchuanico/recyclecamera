@@ -141,3 +141,26 @@ test('video clips: the oldest are deleted first when clips go over the disk limi
   await store.clear();
   await assert.rejects(fsp.access(store.clipPath(evs[2].id)), 'clearing activity deletes clips too');
 });
+
+test('video clips play at real speed even when the camera frame rate changes mid-clip', async () => {
+  const { Recorder } = await import('../lib/recorder.mjs');
+  const { EventEmitter } = await import('node:events');
+  const { execFileSync } = await import('node:child_process');
+  const fsp = await import('node:fs/promises'); const os = await import('node:os'); const path = await import('node:path');
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'rec-'));
+  const cam = new EventEmitter();
+  const rec = new Recorder(cam, { preMs: 2000, postMs: 3000, log: { warn() {} } });
+  // Quiet room: 3 frames/s for 2 s (this is what the old code guessed the rate from)...
+  let t = 0;
+  for (; t < 2000; t += 333) rec.frame(still[0], t);
+  const done = rec.motion(path.join(dir, 'clip.mp4'), t);
+  // ...then someone walks in and the camera speeds up to 12 frames/s for 4 s.
+  for (const end = t + 4000; t < end; t += 83) rec.frame(moving[(t / 83 | 0) % moving.length], t);
+  rec.finish();
+  const clip = await done;
+  const seconds = Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', clip.file]).toString());
+  // Real time covered: ~2 s of pre-roll + 4 s of motion = ~6 s. The old code made a 15 s slow-motion clip.
+  assert.ok(seconds > 5 && seconds < 7, `clip lasts ${seconds}s, expected about 6s`);
+  assert.ok(Math.abs(clip.seconds - seconds) <= 1, `reported length ${clip.seconds}s matches`);
+  await fsp.rm(dir, { recursive: true, force: true });
+});
