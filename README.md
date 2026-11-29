@@ -1,6 +1,6 @@
 # RecycleCamera
 
-Brings old D-Link DCS cameras back to life without the mydlink cloud. It gives you:
+Brings old D-Link DCS cameras back to life without the mydlink cloud, and works with newer RTSP cameras too. It gives you:
 
 - **Live view** of every camera in one browser page, on your computer or phone.
 - **Motion alerts on your phone**, with a snapshot, through the free ntfy app.
@@ -106,8 +106,26 @@ Older D-Link DCS models with a local web page: DCS-930L, 931L, 932L, 933L, 942L,
 5222L, 2130, 2132L and similar. The dashboard tries the usual D-Link video addresses (`/video/mjpg.cgi`,
 `/image/jpeg.cgi`, `/dms?nowprofileid=1`, …) and uses whichever works.
 
-Newer mydlink-only cameras (DCS-8000LH, 8300LH, 8010LH…) have no local video feed. The dashboard says so
-when you add one. Those need community firmware to work without the cloud.
+**Newer cameras with RTSP** work too: Reolink, Amcrest/Dahua, Hikvision, TP-Link Tapo, and most cameras or
+doorbells that list "RTSP" or "ONVIF" in their specs. Add them the same way (IP address plus the login from the
+camera's app). The dashboard checks the usual stream addresses for each brand, preferring the lighter "sub" stream.
+If yours isn't found, paste its full address into the IP address box, for example
+`rtsp://admin:password@192.168.1.40:554/h264Preview_01_main`. Camera settings → "RTSP stream" lets you switch to
+the full-quality stream later.
+
+| Brand | Typical stream address |
+|---|---|
+| Reolink | `/h264Preview_01_sub` (or `_main`) |
+| Amcrest / Dahua | `/cam/realmonitor?channel=1&subtype=1` (`subtype=0` = full quality) |
+| Hikvision | `/Streaming/Channels/102` (`101` = full quality) |
+| Tapo | `/stream2` (`stream1` = full quality). Create a "camera account" in the Tapo app first and use that login. |
+
+RTSP cameras need ffmpeg (already required for motion alerts). Each RTSP camera keeps ffmpeg busy decoding video,
+so on a Raspberry Pi stick to sub streams. Battery cameras and doorbells usually sleep and don't offer RTSP; wired
+or PoE models are the reliable choice.
+
+**Won't work:** cloud-only cameras with no local stream: Ring, Nest, Arlo, Blink, most Wyze and eufy models, and
+mydlink-only D-Link cameras (DCS-8000LH, 8300LH, 8010LH…). The dashboard says so when you add one.
 
 ## Other alert options
 

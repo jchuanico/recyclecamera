@@ -55,12 +55,13 @@
       </div>
       <div class="fields">
         <label>Name <input name="name" placeholder="Front door" maxlength="60"></label>
-        <label>IP address <input name="host" placeholder="192.168.1.50" required inputmode="decimal" autocomplete="off"></label>
+        <label>IP address <input name="host" placeholder="192.168.1.50 or rtsp://…" required autocomplete="off" autocapitalize="off" spellcheck="false"></label>
         <div class="row">
           <label>Username <input name="user" value="admin" autocomplete="off"></label>
           <label>Password <input name="pass" type="password" autocomplete="new-password"></label>
         </div>
         <p class="hint">D-Link's factory login is <b>admin</b> with a <b>blank</b> password. If you never changed it, leave the password empty (and change it on the camera afterwards).</p>
+        <p class="hint">Newer cameras (Reolink, Amcrest, Tapo, Hikvision and most others with "RTSP" or "ONVIF" in their specs) work too: use the login from the camera's app. If yours isn't found, paste its <b>rtsp://</b> address from the manual into the IP address box. Tapo cameras need a "camera account" set up in the Tapo app first.</p>
       </div>
       <p class="error" id="add-error" role="alert"></p>
       <div class="dlg-actions">
@@ -82,6 +83,14 @@
         <label>Username <input name="user" autocomplete="off"></label>
         <label>Password <input name="pass" type="password" placeholder="(unchanged)" autocomplete="new-password"></label>
       </div>
+      <details>
+        <summary>RTSP stream (newer cameras)</summary>
+        <div class="row">
+          <label>Stream path <input name="rtspPath" placeholder="(not used)" autocomplete="off" spellcheck="false"></label>
+          <label class="narrow">RTSP port <input name="rtspPort" type="number" min="1" max="65535"></label>
+        </div>
+        <p class="hint">For example <code>/h264Preview_01_main</code> on Reolink for full quality. Leave the path empty to use the camera's older video address instead.</p>
+      </details>
       <label class="check"><input type="checkbox" name="enabled"> Show this camera</label>
       <label class="check"><input type="checkbox" name="motion"> Detect motion</label>
       <label class="check"><input type="checkbox" name="alerts"> Send alerts for this camera</label>

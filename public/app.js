@@ -275,7 +275,7 @@ $('#scan-btn').addEventListener('click', async (e) => {
     const fresh = devices.filter((d) => !known.includes(d.host));
     $('#scan-status').textContent = fresh.length ? `Found ${fresh.length}:` : devices.length ? 'Every camera found is already added.' : 'No cameras found. Type its IP address below (your router’s device list shows it).';
     $('#scan-list').replaceChildren(...fresh.map((d) => h('li', {},
-      h('span', {}, h('b', {}, d.model || (d.dlink ? 'D-Link camera' : 'Possible camera')), ` · ${d.host}${d.port !== 80 ? `:${d.port}` : ''}`),
+      h('span', {}, h('b', {}, d.model || (d.dlink ? 'D-Link camera' : d.rtsp ? 'Camera (RTSP)' : 'Possible camera')), ` · ${d.host}${d.port !== 80 ? `:${d.port}` : ''}`),
       h('button', { class: 'btn', type: 'button', onclick: () => { const f = $('#add-form'); f.host.value = d.port !== 80 ? `${d.host}:${d.port}` : d.host; if (!f.name.value) f.name.value = d.model || ''; f.pass.focus(); } }, 'Use'))));
   } catch (err) { $('#scan-status').textContent = err.message; }
   btn.disabled = false;
@@ -303,12 +303,12 @@ function openEdit(id) {
   if (!cam) return;
   editing = cam;
   const f = $('#edit-form');
-  for (const k of ['name', 'host', 'port', 'user']) f[k].value = cam[k] ?? '';
+  for (const k of ['name', 'host', 'port', 'user', 'rtspPath', 'rtspPort']) f[k].value = cam[k] ?? '';
   f.pass.value = '';
   for (const k of ['enabled', 'motion', 'alerts', 'record']) f[k].checked = !!cam[k];
   f.record.disabled = !S.motionAvailable;
   f.sensitivity.value = cam.sensitivity; $('#sens-val').textContent = `(${cam.sensitivity} of 10)`;
-  $('#edit-meta').textContent = [cam.model, cam.streamPath ? `live stream ${cam.streamPath}` : `snapshots ${cam.snapshotPath}`, cam.fps ? `${cam.fps} fps` : ''].filter(Boolean).join(' · ');
+  $('#edit-meta').textContent = [cam.model, cam.rtspPath ? `RTSP stream ${cam.rtspPath}` : cam.streamPath ? `live stream ${cam.streamPath}` : `snapshots ${cam.snapshotPath}`, cam.fps ? `${cam.fps} fps` : ''].filter(Boolean).join(' · ');
   $('#edit-error').textContent = '';
   $('#edit-dlg').showModal();
 }
@@ -318,7 +318,7 @@ $('#edit-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.target;
   try {
-    await api(`/api/cameras/${editing.id}`, { method: 'PATCH', body: { name: f.name.value, host: f.host.value, port: Number(f.port.value) || 80, user: f.user.value, pass: f.pass.value, enabled: f.enabled.checked, motion: f.motion.checked, alerts: f.alerts.checked, record: f.record.checked, sensitivity: Number(f.sensitivity.value) } });
+    await api(`/api/cameras/${editing.id}`, { method: 'PATCH', body: { name: f.name.value, host: f.host.value, port: Number(f.port.value) || 80, rtspPath: f.rtspPath.value, rtspPort: Number(f.rtspPort.value) || 554, user: f.user.value, pass: f.pass.value, enabled: f.enabled.checked, motion: f.motion.checked, alerts: f.alerts.checked, record: f.record.checked, sensitivity: Number(f.sensitivity.value) } });
     $('#edit-dlg').close(); await refresh();
   } catch (err) { $('#edit-error').textContent = err.message; }
 });

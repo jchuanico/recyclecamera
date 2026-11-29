@@ -18,7 +18,7 @@ function ffmpegFrames(args) {
 }
 
 // A dim "room": wall, floor, a window. `person` adds someone walking across.
-export async function makeScene({ hue = '0x34404c', seconds = 2, fps = 5, person = false } = {}) {
+export function sceneArgs({ hue = '0x34404c', seconds = 2, fps = 5, person = false } = {}) {
   const parts = [
     `color=c=${hue}:s=640x360:r=${fps}:d=${seconds}[bg]`,
     `color=c=0x22282e:s=640x120:r=${fps}:d=${seconds}[floor]`,
@@ -28,8 +28,10 @@ export async function makeScene({ hue = '0x34404c', seconds = 2, fps = 5, person
   ];
   if (person) parts.push(`color=c=0xd0a070:s=70x140:r=${fps}:d=${seconds}[p]`, `[c][p]overlay=x='40+t*200':y=150,noise=alls=6:allf=t[out]`);
   else parts.push(`[c]noise=alls=6:allf=t[out]`);
-  return ffmpegFrames(['-filter_complex', parts.join(';'), '-map', '[out]']);
+  return ['-filter_complex', parts.join(';'), '-map', '[out]'];
 }
+
+export async function makeScene(opts = {}) { return ffmpegFrames(sceneArgs(opts)); }
 
 export async function startFakeCamera({ model = 'DCS-930L', auth = 'basic', user = 'admin', pass = 'secret', fps = 5, mjpeg = true, frames, motionFrames, port = 0, host = '127.0.0.1' } = {}) {
   frames ||= await makeScene({ fps });

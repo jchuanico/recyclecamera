@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Config, CAMERA_DEFAULTS, newPassword } from './lib/config.mjs';
 import { Camera } from './lib/camera.mjs';
 import { detect, hasPanTilt, panTilt } from './lib/dlink.mjs';
+import { parseRtspUrl } from './lib/rtsp.mjs';
 import { discover } from './lib/discover.mjs';
 import { EventStore } from './lib/events.mjs';
 import { MotionDetector, decodeGray, hasFfmpeg } from './lib/motion.mjs';
@@ -125,7 +126,7 @@ export async function createApp({ dataDir = path.join(HERE, 'data'), log = conso
   }
 
   function startCam(cfg) {
-    const cam = new Camera(cfg, { offlineAfterMs });
+    const cam = new Camera(cfg, { offlineAfterMs, ffmpeg });
     attachStatus(cam); attachMotion(cam);
     if (motionOk) cam.recorder = new Recorder(cam, { bin: ffmpeg, log, preMs: recordPreMs, postMs: recordPostMs });
     cams.set(cfg.id, cam);
@@ -204,11 +205,21 @@ export async function createApp({ dataDir = path.join(HERE, 'data'), log = conso
 
   function cleanCamera(body, base = {}) {
     const out = { ...base };
-    for (const k of ['name', 'host', 'user', 'streamPath', 'snapshotPath']) if (str(body[k]) !== undefined) out[k] = str(body[k]);
+    for (const k of ['name', 'host', 'user', 'streamPath', 'snapshotPath', 'rtspPath']) if (str(body[k], 500) !== undefined) out[k] = str(body[k], 500);
     if (typeof body.pass === 'string') out.pass = body.pass.slice(0, 200);
     if (body.port != null) out.port = Math.min(65535, Math.max(1, Number(body.port) || 80));
     if (body.sensitivity != null) out.sensitivity = Math.min(10, Math.max(1, Math.round(Number(body.sensitivity) || 5)));
     for (const k of ['enabled', 'motion', 'alerts', 'record']) if (typeof body[k] === 'boolean') out[k] = body[k];
+    if (body.rtspPort != null) out.rtspPort = Math.min(65535, Math.max(1, Number(body.rtspPort) || 554));
+    if (out.rtspPath && !out.rtspPath.startsWith('/')) out.rtspPath = `/${out.rtspPath}`;
+    // A pasted rtsp://[user:pass@]host[:port]/path address: use exactly that stream.
+    const rtsp = parseRtspUrl(out.host);
+    if (rtsp) {
+      out.host = rtsp.host; out.rtspPort = rtsp.rtspPort; out.rtspPath = rtsp.rtspPath;
+      if (rtsp.user !== undefined) out.user = rtsp.user;
+      if (rtsp.pass !== undefined) out.pass = rtsp.pass;
+      if (body.port == null) out.port = base.port ?? 80;
+    }
     if (out.host) out.host = out.host.replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
     if (out.host && /:(\d+)$/.test(out.host) && body.port == null) { out.port = Number(RegExp.$1); out.host = out.host.replace(/:\d+$/, ''); }
     return out;
@@ -242,9 +253,9 @@ export async function createApp({ dataDir = path.join(HERE, 'data'), log = conso
       const body = cleanCamera(await readJson(req), { ...CAMERA_DEFAULTS });
       if (!body.host) return json(res, 400, { error: 'Enter the camera’s IP address' });
       try {
-        const found = await detect(body);
-        const cfg = { ...body, id: crypto.randomBytes(5).toString('hex'), model: found.model, streamPath: found.streamPath, snapshotPath: found.snapshotPath };
-        cfg.name ||= found.model || `Camera ${C().cameras.length + 1}`;
+        const found = await detect(body, { ffmpeg });
+        const cfg = { ...body, id: crypto.randomBytes(5).toString('hex'), model: found.model || found.brand || '', streamPath: found.streamPath, snapshotPath: found.snapshotPath, rtspPath: found.rtspPath || '', rtspPort: found.rtspPort || body.rtspPort };
+        cfg.name ||= found.model || (found.brand ? `${found.brand} camera` : `Camera ${C().cameras.length + 1}`);
         C().cameras.push(cfg); await config.save();
         const cam = startCam(cfg);
         if (found.preview) cam.onFrame(found.preview);
@@ -281,7 +292,7 @@ export async function createApp({ dataDir = path.join(HERE, 'data'), log = conso
         const next = cleanCamera(body, before);
         if (body.pass === '' || body.pass == null) next.pass = before.pass; // blank = keep
         if (body.clearPassword === true) next.pass = '';
-        const reconnect = ['host', 'port', 'user', 'pass', 'enabled', 'streamPath', 'snapshotPath'].some((k) => next[k] !== before[k]);
+        const reconnect = ['host', 'port', 'user', 'pass', 'enabled', 'streamPath', 'snapshotPath', 'rtspPath', 'rtspPort'].some((k) => next[k] !== before[k]);
         const i = C().cameras.findIndex((c) => c.id === cam.id);
         C().cameras[i] = next; await config.save();
         if (reconnect) { stopCam(cam.id); startCam(next); } else cam.cfg = next;

@@ -5,6 +5,7 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import { createApp } from '../server.mjs';
 import { startFakeCamera, makeScene } from './fake-camera.mjs';
+import { startFakeRtsp, h264Scene } from './fake-rtsp.mjs';
 
 const dir = process.env.DATA_DIR || await fs.mkdtemp(path.join(os.tmpdir(), 'camdash-demo-'));
 process.env.DASHBOARD_PASSWORD ||= 'demo-password';
@@ -13,6 +14,8 @@ const cams = [];
 for (const [hue, model] of scenes) {
   cams.push(await startFakeCamera({ model, auth: 'digest', frames: await makeScene({ hue, seconds: 4 }), motionFrames: await makeScene({ hue, seconds: 3, person: true }) }));
 }
+// A newer RTSP camera (like a Reolink), added by pasting its rtsp:// address.
+const porch = await startFakeRtsp({ still: await h264Scene({ hue: '0x3c3a52', seconds: 4 }), moving: await h264Scene({ hue: '0x3c3a52', seconds: 3, person: true }) });
 const app = await createApp({ dataDir: dir, fetchImpl: async () => ({ ok: true, status: 200 }) });
 const port = Number(process.env.PORT) || 8080;
 await new Promise((r) => app.server.listen(port, '127.0.0.1', r));
@@ -22,6 +25,7 @@ if (!app.config.data.cameras.length) {
   for (const [i, c] of cams.entries()) {
     await fetch(`http://127.0.0.1:${port}/api/cameras`, { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie }, body: JSON.stringify({ name: scenes[i][2], host: '127.0.0.1', port: c.port, user: 'admin', pass: 'secret' }) });
   }
+  await fetch(`http://127.0.0.1:${port}/api/cameras`, { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie }, body: JSON.stringify({ name: 'Porch (RTSP)', host: `rtsp://admin:secret@127.0.0.1:${porch.port}/h264Preview_01_sub` }) });
 }
 const garage = cams[1];
 setInterval(() => { garage.motion(true); setTimeout(() => garage.motion(false), 3000); }, 20000);
